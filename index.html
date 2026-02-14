@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>黒闇天の救済パズル2 ～千年の約束～</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;user-select:none;-webkit-user-select:none}
+body{background:#0a0610;overflow:hidden;touch-action:none;display:flex;justify-content:center;align-items:center;height:100vh;height:100dvh;font-family:'Hiragino Kaku Gothic ProN',sans-serif}
+canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="gc"></canvas>
+<script>
+const cv=document.getElementById('gc'),cx=cv.getContext('2d');
+let W,H,CELL,OFFX,OFFY;
+
+// ========== AUDIO ENGINE ==========
+let audioCtx=null,bgmGain=null,sfxGain=null,bgmPlaying=false,currentBgm=null;
+let audioStarted=false,bgmEnabled=true;
+
+function initAudio(){
+  if(audioCtx)return;
+  audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+  bgmGain=audioCtx.createGain();bgmGain.gain.value=0.25;bgmGain.connect(audioCtx.destination);
+  sfxGain=audioCtx.createGain();sfxGain.gain.value=0.4;sfxGain.connect(audioCtx.destination);
+  audioStarted=true;
+}
+
+// Pentatonic scale notes per chapter
+const SCALES={
+  '序章':[261.6,293.7,329.6,392.0,440.0,523.3],
+  '覚醒':[293.7,329.6,370.0,440.0,493.9,587.3],
+  '冥界':[220.0,246.9,261.6,329.6,370.0,440.0],
+  '竜宮':[329.6,370.0,415.3,493.9,554.4,659.3],
+  '天上界':[349.2,392.0,440.0,523.3,587.3,698.5],
+  '運命':[246.9,277.2,329.6,370.0,415.3,493.9],
+};
+
+function startBGM(chapter){
+  if(!audioCtx||!bgmEnabled)return;
+  stopBGM();
+  const scale=SCALES[chapter]||SCALES['序章'];
+  const now=audioCtx.currentTime;
+  bgmPlaying=true;
+
+  function playLoop(){
+    if(!bgmPlaying)return;
+    const loopLen=8;
+    const t0=audioCtx.currentTime;
+    // Pad (sustained chord)
+    for(let i=0;i<3;i++){
+      const osc=audioCtx.createOscillator();
+      const g=audioCtx.createGain();
+      osc.type='sine';
+      osc.frequency.value=scale[i*2]*(i===0?0.5:1);
+      g.gain.setValueAtTime(0,t0);
+      g.gain.linearRampToValueAtTime(0.08,t0+1);
+      g.gain.setValueAtTime(0.08,t0+loopLen-1.5);
+      g.gain.linearRampToValueAtTime(0,t0+loopLen);
+      osc.connect(g);g.connect(bgmGain);
+      osc.start(t0);osc.stop(t0+loopLen);
+    }
+    // Melody: random pentatonic notes
+    for(let i=0;i<8;i++){
+      const osc=audioCtx.createOscillator();
+      const g=audioCtx.createGain();
+      osc.type=chapter==='冥界'?'triangle':'sine';
+      const note=scale[Math.floor(Math.random()*scale.length)];
+      osc.frequency.value=note;
+      const st=t0+i*(loopLen/8);
+      const dur=0.3+Math.random()*0.5;
+      g.gain.setValueAtTime(0,st);
+      g.gain.linearRampToValueAtTime(0.12,st+0.05);
+      g.gain.exponentialRampToValueAtTime(0.001,st+dur);
+      osc.connect(g);g.connect(bgmGain);
+      osc.start(st);osc.stop(st+dur+0.1);
+    }
+    currentBgm=setTimeout(playLoop,loopLen*1000-200);
+  }
+  playLoop();
+}
+
+function stopBGM(){
+  bgmPlaying=false;
+  if(currentBgm){clearTimeout(currentBgm);currentBgm=null;}
+}
+
+// SFX
+function sfxMove(){
+  if(!audioCtx)return;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='sine';o.frequency.value=440;
+  g.gain.setValueAtTime(0.15,audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,audioCtx.currentTime+0.08);
+  o.connect(g);g.connect(sfxGain);
+  o.start();o.stop(audioCtx.currentTime+0.1);
+}
+
+function sfxPush(){
+  if(!audioCtx)return;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='triangle';o.frequency.value=300;
+  o.frequency.linearRampToValueAtTime(200,audioCtx.currentTime+0.1);
+  g.gain.setValueAtTime(0.2,audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,audioCtx.currentTime+0.15);
+  o.connect(g);g.connect(sfxGain);
+  o.start();o.stop(audioCtx.currentTime+0.2);
+}
+
+function sfxPlace(){
+  if(!audioCtx)return;
+  const t=audioCtx.currentTime;
+  [523.3,659.3,784.0].forEach((f,i)=>{
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+    o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,t+i*0.08);
+    g.gain.linearRampToValueAtTime(0.25,t+i*0.08+0.03);
+    g.gain.exponentialRampToValueAtTime(0.001,t+i*0.08+0.4);
+    o.connect(g);g.connect(sfxGain);
+    o.start(t+i*0.08);o.stop(t+i*0.08+0.5);
+  });
+}
+
+function sfxClear(){
+  if(!audioCtx)return;
+  const t=audioCtx.currentTime;
+  [523.3,587.3,659.3,784.0,880.0,1046.5].forEach((f,i)=>{
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+    o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,t+i*0.1);
+    g.gain.linearRampToValueAtTime(0.2,t+i*0.1+0.04);
+    g.gain.exponentialRampToValueAtTime(0.001,t+i*0.1+0.6);
+    o.connect(g);g.connect(sfxGain);
+    o.start(t+i*0.1);o.stop(t+i*0.1+0.7);
+  });
+}
+
+function sfxUndo(){
+  if(!audioCtx)return;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='sine';o.frequency.value=350;
+  o.frequency.linearRampToValueAtTime(250,audioCtx.currentTime+0.12);
+  g.gain.setValueAtTime(0.12,audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,audioCtx.currentTime+0.15);
+  o.connect(g);g.connect(sfxGain);
+  o.start();o.stop(audioCtx.currentTime+0.2);
+}
+
+// ===== 30 LEVELS =====
+const LEVELS=[
+{name:'目覚め',hint:'🔮を⛩️へ押せ',ch:'序章',map:['######','#@   #','#  $ #','#   .#','######']},
+{name:'二つの道',hint:'二つの魂を導け',ch:'序章',map:['#######','#.  @ #','#  $  #','#  $  #','#.    #','#######']},
+{name:'回り道',hint:'壁を使え',ch:'序章',map:['#######','#  . @#','# #$  #','#     #','#######']},
+{name:'狭き門',hint:'順番が大事',ch:'序章',map:['######','#  . #','#  $ #','# $. #','#  @ #','######']},
+{name:'分かれ道',hint:'中央を突破',ch:'序章',map:['########','#.  #  #','#  $   #','##  #  #','#  $ @.#','########']},
+{name:'泉の声',hint:'外から内へ',ch:'覚醒',map:['#######','#  .  #','# $$  #','#  .@ #','#######']},
+{name:'三つの灯',hint:'三つの魂を導け',ch:'覚醒',map:['#######','#  .  #','#  $  #','#.$ @.#','#  $  #','#     #','#######']},
+{name:'記憶の回廊',hint:'回り込みが鍵',ch:'覚醒',map:['########','#   .  #','# $$   #','## .# ##','#  $   #','# @  . #','########']},
+{name:'深き淵',hint:'壁を味方に',ch:'覚醒',map:['########','#.     #','# $ ## #','#  .@$ #','# $ ## #','#.     #','########']},
+{name:'交差する道',hint:'通路を見極めよ',ch:'覚醒',map:['########','#   .  #','# $  # #','## @$  #','# $  # #','#   .  #','#  .   #','########']},
+{name:'冥界の門',hint:'袋小路に注意',ch:'冥界',map:['#######','#.  # #','# $ . #','# #$  #','#   $ #','# @  .#','#######']},
+{name:'死者の十字',hint:'十字に配れ',ch:'冥界',map:['#########','#   #   #','# $ . $ #','## .@. ##','# $ . $ #','#   #   #','#########']},
+{name:'黄泉の螺旋',hint:'左右を巧みに',ch:'冥界',map:['########','#. #  .#','# $$   #','#  @   #','# $$   #','#. #  .#','########']},
+{name:'閻魔の秤',hint:'五つの魂を統べよ',ch:'冥界',map:['########','# . .  #','# $$   #','## @# ##','# $$   #','# . .  #','#  $.  #','########']},
+{name:'輪廻の環',hint:'巡り巡って',ch:'冥界',map:['########','#.   . #','# $$   #','## @# ##','# $$   #','#.   . #','#  $ . #','########']},
+{name:'珊瑚の迷路',hint:'L字に考えよ',ch:'竜宮',map:['########','#  . # #','# $  . #','## $   #','#  #$  #','# @  . #','########']},
+{name:'渦潮',hint:'流れを読め',ch:'竜宮',map:['########','# .    #','# $##  #','#  @ $ #','# ##$  #','#    . #','#  .   #','########']},
+{name:'玉手箱の間',hint:'中央が鍵',ch:'竜宮',map:['########','#.  # .#','# $    #','#  $@$ #','#    $ #','#.  # .#','########']},
+{name:'深海の回廊',hint:'回り込め',ch:'竜宮',map:['#########','#  .  . #','# $$    #','## #@## #','#  $$   #','# .  .  #','#########']},
+{name:'竜王の試練',hint:'左右対称に',ch:'竜宮',map:['#########','#.  # . #','# $ # $ #','#   @   #','# $ # $ #','#.  # . #','#########']},
+{name:'天の階段',hint:'段を越えよ',ch:'天上界',map:['#########','#   . . #','# $$#   #','## @  # #','# $$#   #','#   . . #','#########']},
+{name:'雷門',hint:'上下に注意',ch:'天上界',map:['########','#  ..  #','#  $$  #','###  ###','#  $$  #','#  ..  #','#  @   #','########']},
+{name:'天女の舞',hint:'5つの均衡',ch:'天上界',map:['#########','# .   . #','# $ $ $ #','## .@. ##','# $   $ #','#   .   #','#########']},
+{name:'鏡の間',hint:'左右対称の罠',ch:'天上界',map:['#########','#.#   #.#','# $   $ #','#  #@#  #','# $   $ #','#.#   #.#','#########']},
+{name:'天邪鬼の罠',hint:'五つの魂を制す',ch:'天上界',map:['########','#.   . #','# $ $  #','## @# ##','# $ $  #','#.   . #','#  $.  #','########']},
+{name:'運命の回廊',hint:'壁の隙間を縫え',ch:'運命',map:['#########','#.      #','# $###  #','#  @ .$ #','# $###  #','#.      #','#########']},
+{name:'因果の糸',hint:'5つの絡まりを解け',ch:'運命',map:['#########','#  .#.  #','# $$ $  #','#  .@   #','#  $ $  #','# .   . #','#########']},
+{name:'時の砂',hint:'一手が命取り',ch:'運命',map:['##########','#  .  .  #','# $$#$$  #','#   @    #','#  .  .  #','##########']},
+{name:'約束の祠',hint:'全てを導け',ch:'運命',map:['########','#.   . #','# $ $  #','## @# ##','# $ $  #','#.   . #','#  $.  #','########']},
+{name:'千年の絆',hint:'最後の試練',ch:'運命',map:['#########','# . . . #','# $ $ $ #','#  #@#  #','# $ $ $ #','# . . . #','#########']},
+];
+
+const CH_COLORS={
+  '序章':['#0a0818','#1a0e30','#7b3ff2'],
+  '覚醒':['#0a0818','#0e1838','#2090d0'],
+  '冥界':['#0f0418','#200e28','#c040a0'],
+  '竜宮':['#020818','#0e1838','#20c0d0'],
+  '天上界':['#0a0828','#1a1060','#d0a020'],
+  '運命':['#100008','#280818','#ff3030'],
+};
+
+// ===== STATE =====
+let state='title',level=0,grid=[],rows=0,cols=0,playerR=0,playerC=0;
+let moves=0,bestMoves=[],undoStack=[];
+let animating=false,animTime=0;
+const ANIM_DUR=0.1;
+let animPF=null,animBF=null,animBT=null,animDir=null;
+let particles=[],floats=[],shakeAmt=0,shakeDur=0,pulsePhase=0;
+let menuBtns={},uiUndo=null,uiReset=null,dpadBtns={};
+// Transition
+let transAlpha=0,transDir=0; // 0=none,1=fadein,-1=fadeout
+let transCallback=null;
+// Background stars
+let bgStars=[];
+for(let i=0;i<60;i++)bgStars.push({x:Math.random(),y:Math.random(),s:0.5+Math.random()*1.5,p:Math.random()*6.28});
+// Ambient particles
+let ambientP=[];
+
+function loadLevel(idx){
+  const lv=LEVELS[idx],map=lv.map;
+  rows=map.length;cols=Math.max(...map.map(r=>r.length));
+  grid=[];
+  for(let r=0;r<rows;r++){grid[r]=[];
+    for(let c=0;c<cols;c++){
+      const ch=(map[r]&&map[r][c])||' ';
+      let cell={wall:false,target:false,box:false,player:false};
+      switch(ch){
+        case'#':cell.wall=true;break;case'.':cell.target=true;break;
+        case'$':cell.box=true;break;case'@':cell.player=true;playerR=r;playerC=c;break;
+        case'*':cell.target=true;cell.box=true;break;
+        case'+':cell.target=true;cell.player=true;playerR=r;playerC=c;break;
+      }
+      grid[r][c]=cell;
+    }
+  }
+  moves=0;undoStack=[];particles=[];floats=[];ambientP=[];
+  shakeAmt=0;shakeDur=0;animating=false;
+  recalcLayout();
+  // Start chapter BGM
+  if(audioStarted)startBGM(lv.ch);
+}
+
+function recalcLayout(){
+  W=cv.width=window.innerWidth;H=cv.height=window.innerHeight;
+  const isMob='ontouchstart'in window||navigator.maxTouchPoints>0;
+  const topPad=44,botPad=isMob?140:20;
+  const maxCW=Math.floor((W-20)/cols);
+  const maxCH=Math.floor((H-topPad-botPad)/rows);
+  CELL=Math.min(maxCW,maxCH,64);
+  OFFX=Math.floor((W-cols*CELL)/2);
+  OFFY=Math.floor((H-topPad-botPad-rows*CELL)/2)+topPad;
+}
+window.addEventListener('resize',()=>{if(state==='play')recalcLayout();});
+
+function isWalkable(r,c){return r>=0&&r<rows&&c>=0&&c<cols&&!grid[r][c].wall;}
+
+function tryMove(dr,dc){
+  if(animating)return;
+  const nr=playerR+dr,nc=playerC+dc;
+  if(!isWalkable(nr,nc))return;
+  const snap={pr:playerR,pc:playerC,boxMoved:null,boxFrom:null};
+  let pushed=false;
+  if(grid[nr][nc].box){
+    const br=nr+dr,bc=nc+dc;
+    if(!isWalkable(br,bc)||grid[br][bc].box)return;
+    snap.boxMoved={r:br,c:bc};snap.boxFrom={r:nr,c:nc};
+    grid[nr][nc].box=false;grid[br][bc].box=true;
+    animBF={r:nr,c:nc};animBT={r:br,c:bc};pushed=true;
+    if(grid[br][bc].target){
+      addP(OFFX+bc*CELL+CELL/2,OFFY+br*CELL+CELL/2,20,'#f0d060',140);
+      addP(OFFX+bc*CELL+CELL/2,OFFY+br*CELL+CELL/2,10,'#fff',80);
+      addF(OFFX+bc*CELL+CELL/2,OFFY+br*CELL,'✨','#f0d060');
+      shakeAmt=5;shakeDur=0.15;
+      sfxPlace();
+    }else{
+      addP(OFFX+bc*CELL+CELL/2,OFFY+br*CELL+CELL/2,5,'#7b3ff2',50);
+      sfxPush();
+    }
+  }else{animBF=null;animBT=null;sfxMove();}
+  grid[playerR][playerC].player=false;
+  playerR=nr;playerC=nc;grid[nr][nc].player=true;
+  moves++;undoStack.push(snap);
+  animPF={r:snap.pr,c:snap.pc};animDir={dr,dc};
+  animating=true;animTime=0;
+  if(checkWin()){
+    sfxClear();
+    // Burst of particles at center
+    const cx2=OFFX+cols*CELL/2,cy2=OFFY+rows*CELL/2;
+    for(let i=0;i<40;i++)addP(cx2,cy2,1,'#f0d060',200);
+    for(let i=0;i<20;i++)addP(cx2,cy2,1,'#fff',150);
+    shakeAmt=8;shakeDur=0.3;
+    setTimeout(()=>{
+      if(!bestMoves[level]||moves<bestMoves[level])bestMoves[level]=moves;
+      fadeTransition(()=>{
+        state=level<LEVELS.length-1?'clear':'allClear';
+        stopBGM();
+      });
+    },500);
+  }
+}
+
+function checkWin(){
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)
+    if(grid[r][c].target&&!grid[r][c].box)return false;
+  return true;
+}
+
+function undo(){
+  if(!undoStack.length||animating)return;
+  const s=undoStack.pop();
+  grid[playerR][playerC].player=false;
+  playerR=s.pr;playerC=s.pc;grid[playerR][playerC].player=true;
+  if(s.boxMoved){grid[s.boxMoved.r][s.boxMoved.c].box=false;grid[s.boxFrom.r][s.boxFrom.c].box=true;}
+  moves--;sfxUndo();
+}
+
+function fadeTransition(cb){transAlpha=0;transDir=1;transCallback=cb;}
+
+function addP(x,y,n,col,spd){
+  for(let i=0;i<n;i++){const a=Math.random()*6.28,s=spd*(0.3+Math.random()*0.7);
+    particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-40,life:0.5+Math.random()*0.4,ml:0.9,color:col,size:1.5+Math.random()*3.5});
+  }
+}
+function addF(x,y,t,c){floats.push({x,y,text:t,color:c,life:1.2});}
+function getChColors(){return CH_COLORS[LEVELS[level]?LEVELS[level].ch:'序章']||CH_COLORS['序章'];}
+
+// ===== INPUT =====
+window.addEventListener('keydown',e=>{
+  if(!audioStarted&&(e.code==='Space'||e.code.startsWith('Arrow'))){initAudio();}
+  if(state==='play'){
+    switch(e.code){
+      case'ArrowUp':case'KeyW':tryMove(-1,0);break;
+      case'ArrowDown':case'KeyS':tryMove(1,0);break;
+      case'ArrowLeft':case'KeyA':tryMove(0,-1);break;
+      case'ArrowRight':case'KeyD':tryMove(0,1);break;
+      case'KeyZ':undo();break;case'KeyR':loadLevel(level);break;
+      case'KeyM':bgmEnabled=!bgmEnabled;if(!bgmEnabled)stopBGM();else startBGM(LEVELS[level].ch);break;
+    }
+  }e.preventDefault();
+});
+
+let tsX=0,tsY=0,tsT=0;
+cv.addEventListener('touchstart',e=>{
+  e.preventDefault();if(!audioStarted)initAudio();
+  const t=e.changedTouches[0];tsX=t.clientX;tsY=t.clientY;tsT=Date.now();
+},{passive:false});
+cv.addEventListener('touchend',e=>{
+  e.preventDefault();const t=e.changedTouches[0];
+  const dx=t.clientX-tsX,dy=t.clientY-tsY,dist=Math.sqrt(dx*dx+dy*dy);
+  if(state!=='play'){handleMenu(t.clientX,t.clientY);return;}
+  if(handlePlayUI(t.clientX,t.clientY))return;
+  if(dist>25){if(Math.abs(dx)>Math.abs(dy))tryMove(0,dx>0?1:-1);else tryMove(dy>0?1:-1,0);}
+  else if(Date.now()-tsT<300){
+    const px=OFFX+playerC*CELL+CELL/2,py=OFFY+playerR*CELL+CELL/2;
+    const tdx=t.clientX-px,tdy=t.clientY-py;
+    if(Math.abs(tdx)>10||Math.abs(tdy)>10){
+      if(Math.abs(tdx)>Math.abs(tdy))tryMove(0,tdx>0?1:-1);else tryMove(tdy>0?1:-1,0);
+    }
+  }
+},{passive:false});
+cv.addEventListener('click',e=>{
+  if(!audioStarted)initAudio();
+  handleMenu(e.clientX,e.clientY);if(state==='play')handlePlayUI(e.clientX,e.clientY);
+});
+
+function handleMenu(x,y){
+  for(const[n,r]of Object.entries(menuBtns)){
+    if(r&&x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h){
+      if(n==='start'){fadeTransition(()=>{level=0;loadLevel(0);state='play';});}
+      if(n==='next'){fadeTransition(()=>{level++;loadLevel(level);state='play';});}
+      if(n==='retry'){loadLevel(level);state='play';}
+      if(n==='restart'){fadeTransition(()=>{level=0;loadLevel(0);state='play';});}
+      menuBtns={};return true;
+    }
+  }return false;
+}
+function handlePlayUI(x,y){
+  if(uiUndo&&x>=uiUndo.x&&x<=uiUndo.x+uiUndo.w&&y>=uiUndo.y&&y<=uiUndo.y+uiUndo.h){undo();return true;}
+  if(uiReset&&x>=uiReset.x&&x<=uiReset.x+uiReset.w&&y>=uiReset.y&&y<=uiReset.y+uiReset.h){loadLevel(level);return true;}
+  // Mute button
+  if(uiMute&&x>=uiMute.x&&x<=uiMute.x+uiMute.w&&y>=uiMute.y&&y<=uiMute.y+uiMute.h){
+    bgmEnabled=!bgmEnabled;if(!bgmEnabled)stopBGM();else if(state==='play')startBGM(LEVELS[level].ch);return true;
+  }
+  if(dpadBtns){for(const[d,r]of Object.entries(dpadBtns)){
+    if(r&&x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h){
+      if(d==='up')tryMove(-1,0);if(d==='down')tryMove(1,0);
+      if(d==='left')tryMove(0,-1);if(d==='right')tryMove(0,1);return true;
+    }
+  }}return false;
+}
+let uiMute=null;
+
+// ===== UPDATE =====
+function update(dt){
+  pulsePhase+=dt*3;
+  if(animating){animTime+=dt;if(animTime>=ANIM_DUR){animating=false;animPF=null;animBF=null;animBT=null;}}
+  particles=particles.filter(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=200*dt;p.life-=dt;return p.life>0;});
+  floats=floats.filter(f=>{f.y-=40*dt;f.life-=dt;return f.life>0;});
+  if(shakeDur>0)shakeDur-=dt;else shakeAmt=0;
+  // Transition
+  if(transDir!==0){
+    transAlpha+=transDir*dt*4;
+    if(transDir===1&&transAlpha>=1){transAlpha=1;transDir=-1;if(transCallback){transCallback();transCallback=null;}}
+    if(transDir===-1&&transAlpha<=0){transAlpha=0;transDir=0;}
+  }
+  // Ambient particles (floating dust)
+  if(state==='play'&&Math.random()<dt*2){
+    ambientP.push({x:Math.random()*W,y:H+5,vx:(Math.random()-0.5)*10,vy:-15-Math.random()*25,
+      life:3+Math.random()*3,ml:6,size:1+Math.random()*2,alpha:0.1+Math.random()*0.15});
+  }
+  ambientP=ambientP.filter(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;return p.life>0;});
+  // Stars twinkle
+  bgStars.forEach(s=>s.p+=dt*0.7);
+}
+
+// ===== RENDER =====
+function render(){
+  W=cv.width=window.innerWidth;H=cv.height=window.innerHeight;
+  const bg=cx.createLinearGradient(0,0,0,H);
+  const cc=state==='play'?getChColors():CH_COLORS['序章'];
+  bg.addColorStop(0,cc[0]);bg.addColorStop(1,cc[1]);
+  cx.fillStyle=bg;cx.fillRect(0,0,W,H);
+
+  // Background stars
+  bgStars.forEach(s=>{
+    cx.globalAlpha=(0.3+0.3*Math.sin(s.p))*0.5;
+    cx.fillStyle='#ffffdd';
+    cx.beginPath();cx.arc(s.x*W,s.y*H*0.7,s.s,0,6.28);cx.fill();
+  });
+  cx.globalAlpha=1;
+
+  if(state==='title'){renderTitle();renderTrans();return;}
+  if(state==='clear'){renderClear();renderTrans();return;}
+  if(state==='allClear'){renderAllClear();renderTrans();return;}
+  if(state!=='play'){renderTrans();return;}
+  recalcLayout();
+
+  cx.save();
+  if(shakeAmt>0)cx.translate((Math.random()-0.5)*shakeAmt*2,(Math.random()-0.5)*shakeAmt*2);
+  const t=animating?Math.min(animTime/ANIM_DUR,1):1;
+  const ease=t<0.5?2*t*t:-1+(4-2*t)*t;
+
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+    const cell=grid[r][c],x=OFFX+c*CELL,y=OFFY+r*CELL;
+    if(cell.wall){
+      cx.fillStyle=cc[1];cx.fillRect(x,y,CELL,CELL);
+      cx.fillStyle=cc[0];cx.fillRect(x+2,y+2,CELL-4,CELL-4);
+      // Wall highlight
+      cx.fillStyle='rgba(255,255,255,0.02)';cx.fillRect(x+2,y+2,CELL-4,2);
+    }else{
+      cx.fillStyle=cc[0];cx.fillRect(x,y,CELL,CELL);
+      cx.strokeStyle=cc[1]+'33';cx.lineWidth=0.5;cx.strokeRect(x,y,CELL,CELL);
+    }
+    if(cell.target){
+      const p=0.7+0.3*Math.sin(pulsePhase+r*1.3+c*0.7);
+      cx.globalAlpha=cell.box?0.25:p*0.5;
+      const gw=cx.createRadialGradient(x+CELL/2,y+CELL/2,2,x+CELL/2,y+CELL/2,CELL*0.48);
+      gw.addColorStop(0,cell.box?'#60ff60':'#f0d060');gw.addColorStop(1,'transparent');
+      cx.fillStyle=gw;cx.fillRect(x-4,y-4,CELL+8,CELL+8);
+      cx.globalAlpha=cell.box?0.4:p;
+      cx.font=Math.floor(CELL*0.5)+'px serif';cx.textAlign='center';cx.textBaseline='middle';
+      cx.fillText(cell.box?'✅':'⛩️',x+CELL/2,y+CELL/2);
+      cx.globalAlpha=1;
+    }
+    if(cell.box&&!cell.target){
+      if(!(animating&&animBT&&animBT.r===r&&animBT.c===c)&&
+         !(animating&&animBF&&animBF.r===r&&animBF.c===c))
+        drawBox(x+CELL/2,y+CELL/2,false,cc);
+    }
+  }
+
+  if(animating&&animBF&&animBT){
+    const fx=OFFX+animBF.c*CELL+CELL/2,fy=OFFY+animBF.r*CELL+CELL/2;
+    const tx=OFFX+animBT.c*CELL+CELL/2,ty=OFFY+animBT.r*CELL+CELL/2;
+    const onT=grid[animBT.r][animBT.c].target;
+    cx.save();cx.translate(fx+(tx-fx)*ease,fy+(ty-fy)*ease);
+    const st=1+0.18*Math.sin(t*Math.PI);
+    if(animDir&&animDir.dc!==0)cx.scale(st,2-st);else cx.scale(2-st,st);
+    drawBox(0,0,onT,cc);cx.restore();
+  }
+
+  {let px,py;
+  if(animating&&animPF){
+    const fx=OFFX+animPF.c*CELL+CELL/2,fy=OFFY+animPF.r*CELL+CELL/2;
+    const tx=OFFX+playerC*CELL+CELL/2,ty=OFFY+playerR*CELL+CELL/2;
+    px=fx+(tx-fx)*ease;py=fy+(ty-fy)*ease;
+  }else{px=OFFX+playerC*CELL+CELL/2;py=OFFY+playerR*CELL+CELL/2;}
+  drawPlayer(px,py,cc);}
+
+  for(const p of particles){
+    cx.globalAlpha=p.life/p.ml;cx.fillStyle=p.color;
+    cx.beginPath();cx.arc(p.x,p.y,p.size*(p.life/p.ml),0,6.28);cx.fill();
+  }cx.globalAlpha=1;
+  for(const f of floats){
+    cx.globalAlpha=Math.min(1,f.life*2);cx.font='bold 20px serif';
+    cx.textAlign='center';cx.fillStyle=f.color;cx.fillText(f.text,f.x,f.y);
+  }cx.globalAlpha=1;
+
+  // Ambient
+  for(const p of ambientP){
+    cx.globalAlpha=p.alpha*(p.life/p.ml);cx.fillStyle=cc[2];
+    cx.beginPath();cx.arc(p.x,p.y,p.size,0,6.28);cx.fill();
+  }cx.globalAlpha=1;
+
+  cx.restore();
+  renderHUD(cc);renderDPad(cc);renderTrans();
+}
+
+function drawBox(x,y,onT,cc){
+  cx.globalAlpha=onT?0.35:0.2;
+  const g=cx.createRadialGradient(x,y,2,x,y,CELL*0.55);
+  g.addColorStop(0,onT?'#60ff60':cc[2]);g.addColorStop(1,'transparent');
+  cx.fillStyle=g;cx.beginPath();cx.arc(x,y,CELL*0.55,0,6.28);cx.fill();
+  cx.globalAlpha=1;
+  cx.font=Math.floor(CELL*0.55)+'px serif';cx.textAlign='center';cx.textBaseline='middle';
+  cx.fillText(onT?'💚':'🔮',x,y);
+}
+
+function drawPlayer(x,y,cc){
+  // Trail/glow
+  cx.globalAlpha=0.15;
+  const g=cx.createRadialGradient(x,y,2,x,y,CELL*0.8);
+  g.addColorStop(0,'#c084fc');g.addColorStop(1,'transparent');
+  cx.fillStyle=g;cx.beginPath();cx.arc(x,y,CELL*0.8,0,6.28);cx.fill();
+  cx.globalAlpha=1;const s=CELL*0.22;
+  // Body
+  cx.fillStyle='#1a0a2e';cx.beginPath();cx.ellipse(x,y+s*0.2,s*0.7,s,0,0,6.28);cx.fill();
+  cx.strokeStyle=cc[2]+'88';cx.lineWidth=1;cx.stroke();
+  // Head
+  cx.fillStyle='#e8d5c4';cx.beginPath();cx.arc(x,y-s*0.55,s*0.48,0,6.28);cx.fill();
+  // Hair
+  cx.fillStyle='#0a0015';cx.beginPath();cx.ellipse(x,y-s*0.7,s*0.52,s*0.32,0,Math.PI,6.28);cx.fill();
+  // Long hair strands
+  cx.beginPath();cx.moveTo(x-s*0.45,y-s*0.5);cx.quadraticCurveTo(x-s*0.7,y+s*0.3,x-s*0.5,y+s);cx.lineWidth=2;cx.strokeStyle='#0a0015';cx.stroke();
+  cx.beginPath();cx.moveTo(x+s*0.35,y-s*0.4);cx.quadraticCurveTo(x+s*0.6,y+s*0.2,x+s*0.4,y+s*0.8);cx.stroke();
+  // Eyes (glowing)
+  cx.fillStyle=cc[2];
+  cx.beginPath();cx.arc(x-s*0.15,y-s*0.55,1.8,0,6.28);cx.fill();
+  cx.beginPath();cx.arc(x+s*0.15,y-s*0.55,1.8,0,6.28);cx.fill();
+  // Eye glow
+  cx.globalAlpha=0.4;cx.fillStyle=cc[2];
+  cx.beginPath();cx.arc(x-s*0.15,y-s*0.55,3,0,6.28);cx.fill();
+  cx.beginPath();cx.arc(x+s*0.15,y-s*0.55,3,0,6.28);cx.fill();
+  cx.globalAlpha=1;
+  // Name
+  cx.font=Math.max(7,Math.floor(CELL*0.16))+'px sans-serif';
+  cx.fillStyle=cc[2];cx.textAlign='center';cx.textBaseline='alphabetic';
+  cx.fillText('黒闇天',x,y+s*1.5);
+}
+
+function renderHUD(cc){
+  const lv=LEVELS[level];
+  cx.fillStyle='rgba(10,6,16,0.8)';cx.fillRect(0,0,W,40);
+  cx.textBaseline='alphabetic';
+  cx.font='bold 10px sans-serif';cx.textAlign='left';cx.fillStyle=cc[2];
+  cx.fillText(lv.ch+' 第'+(level+1)+'面',8,14);
+  cx.fillStyle='#d4a437';cx.font='bold 11px sans-serif';
+  cx.fillText(lv.name,8,28);
+  cx.fillStyle='#9a8b7a';cx.font='9px sans-serif';
+  cx.fillText(lv.hint,8,38);
+  cx.textAlign='right';cx.fillStyle='#d4a437';cx.font='bold 11px sans-serif';
+  cx.fillText('手数:'+moves,W-8,14);
+  const done=level;let kE='👴';
+  if(done>=25)kE='💪';else if(done>=20)kE='🧑';else if(done>=15)kE='🧓';else if(done>=10)kE='👨‍🦳';else if(done>=5)kE='👨‍🦲';
+  cx.font='12px serif';cx.fillText(kE+' '+done+'/30',W-8,28);
+  cx.fillStyle='rgba(255,255,255,0.06)';cx.fillRect(W*0.35,34,W*0.3,4);
+  cx.fillStyle=cc[2];cx.fillRect(W*0.35,34,W*0.3*(done/30),4);
+  const bw=40,bh=22;
+  const ux=W/2-bw*1.5-4,uy=6;uiUndo={x:ux,y:uy,w:bw,h:bh};
+  drawSB(ux,uy,bw,bh,'↩',undoStack.length>0,cc);
+  const rx=W/2-bw*0.5,ry=6;uiReset={x:rx,y:ry,w:bw,h:bh};
+  drawSB(rx,ry,bw,bh,'🔄',true,cc);
+  const mx=W/2+bw*0.5+4,my=6;uiMute={x:mx,y:my,w:bw,h:bh};
+  drawSB(mx,my,bw,bh,bgmEnabled?'🔊':'🔇',true,cc);
+}
+
+function drawSB(x,y,w,h,label,active,cc){
+  cx.fillStyle=active?cc[2]+'33':'rgba(40,30,60,0.3)';
+  cx.beginPath();rr(cx,x,y,w,h,8);cx.fill();
+  cx.strokeStyle=active?cc[2]+'55':'#33225555';cx.lineWidth=1;cx.stroke();
+  cx.font='bold 10px sans-serif';
+  cx.fillStyle=active?'rgba(255,255,255,0.65)':'rgba(255,255,255,0.2)';
+  cx.textAlign='center';cx.textBaseline='middle';cx.fillText(label,x+w/2,y+h/2);
+}
+
+function renderDPad(cc){
+  const isMob='ontouchstart'in window||navigator.maxTouchPoints>0;
+  if(!isMob){dpadBtns={};return;}
+  const sz=Math.min(50,W*0.12),gap=4;
+  const cX=W/2,cY=H-sz*1.7-12;
+  dpadBtns.up={x:cX-sz/2,y:cY-sz-gap,w:sz,h:sz};
+  dpadBtns.down={x:cX-sz/2,y:cY+gap,w:sz,h:sz};
+  dpadBtns.left={x:cX-sz-gap-sz/2,y:cY-sz/2,w:sz,h:sz};
+  dpadBtns.right={x:cX+gap+sz/2,y:cY-sz/2,w:sz,h:sz};
+  for(const[k,r]of Object.entries(dpadBtns)){
+    const l=k==='up'?'▲':k==='down'?'▼':k==='left'?'◀':'▶';
+    cx.fillStyle=cc[2]+'25';cx.beginPath();rr(cx,r.x,r.y,r.w,r.h,10);cx.fill();
+    cx.strokeStyle=cc[2]+'33';cx.lineWidth=1;cx.stroke();
+    cx.font=Math.floor(r.w*0.45)+'px sans-serif';
+    cx.fillStyle='rgba(255,255,255,0.45)';cx.textAlign='center';cx.textBaseline='middle';
+    cx.fillText(l,r.x+r.w/2,r.y+r.h/2);
+  }
+  cx.font='9px sans-serif';cx.fillStyle='rgba(255,255,255,0.2)';
+  cx.textAlign='center';cx.textBaseline='alphabetic';cx.fillText('スワイプでも操作OK',cX,H-6);
+}
+
+function renderTrans(){
+  if(transAlpha>0){
+    cx.globalAlpha=transAlpha;cx.fillStyle='#0a0610';cx.fillRect(0,0,W,H);cx.globalAlpha=1;
+  }
+}
+
+// ===== SCREENS =====
+function renderTitle(){
+  menuBtns={};cx.textAlign='center';cx.textBaseline='alphabetic';
+  cx.font=Math.min(40,W*0.09)+'px serif';
+  cx.fillText('🔮  ⛩️  👴',W/2,H*0.14);
+  cx.font='bold '+Math.min(22,W*0.054)+'px sans-serif';cx.fillStyle='#d4a437';
+  cx.fillText('黒闇天の救済パズル2',W/2,H*0.24);
+  cx.font=Math.min(14,W*0.035)+'px sans-serif';cx.fillStyle='#c084fc';
+  cx.fillText('～ 千年の約束 ～',W/2,H*0.30);
+  cx.font=Math.min(10,W*0.025)+'px sans-serif';cx.fillStyle='#9a8b7a';
+  const lines=[
+    '玉手箱の呪いは未だ完全には解けていなかった。',
+    '黒闇天は再び魂を導く旅に出る。',
+    '','全30面 ・ 6つの世界','🔮を⛩️へ全て押せばクリア！',
+    'スワイプ / 十字ボタン / 矢印キー',
+    '','Mキー or 🔊ボタンでBGM ON/OFF',
+  ];
+  lines.forEach((l,i)=>cx.fillText(l,W/2,H*0.37+i*16));
+  const bw=170,bh=48,bx=(W-bw)/2,by=H*0.76;
+  cx.fillStyle='#7b3ff2';cx.beginPath();rr(cx,bx,by,bw,bh,24);cx.fill();
+  // Button glow
+  cx.globalAlpha=0.15+0.1*Math.sin(pulsePhase*2);
+  cx.strokeStyle='#c084fc';cx.lineWidth=2;cx.beginPath();rr(cx,bx-2,by-2,bw+4,bh+4,26);cx.stroke();
+  cx.globalAlpha=1;
+  cx.font='bold 17px sans-serif';cx.fillStyle='#fff';cx.fillText('旅に出る',W/2,by+30);
+  menuBtns.start={x:bx,y:by,w:bw,h:bh};
+}
+
+function renderClear(){
+  menuBtns={};cx.fillStyle='rgba(10,6,16,0.93)';cx.fillRect(0,0,W,H);
+  cx.textAlign='center';cx.textBaseline='alphabetic';
+  const cc=getChColors();
+  cx.font='36px serif';cx.fillText('✨',W/2,H*0.16);
+  cx.font='bold 18px sans-serif';cx.fillStyle='#d4a437';
+  cx.fillText('第'+(level+1)+'面 クリア！',W/2,H*0.26);
+  cx.font='11px sans-serif';cx.fillStyle=cc[2];
+  cx.fillText(LEVELS[level].ch+' ─ '+LEVELS[level].name,W/2,H*0.32);
+  cx.fillStyle='#9a8b7a';cx.font='10px sans-serif';
+  cx.fillText('手数: '+moves+(bestMoves[level]?' (最少: '+bestMoves[level]+')':''),W/2,H*0.37);
+  const msgs=['「…少し力が戻ったようだな」','「二つの魂、正しき場所へ」','「回り道こそ近道よ」','「順序の妙を知ったか」','「道は開かれた」','「泉の声が聞こえるか」','「三つの灯が揃った」','「記憶が蘇る」','「闇の中にも光はある」','「交差点を越えた」','「冥界の門を開いたか」','「十字の力が集う」','「螺旋を解き放った」','「閻魔も認める知恵だ」','「輪廻の環が回る」','「珊瑚の道を見つけた」','「渦潮を越えた」','「玉手箱の秘密に近づく」','「深海の底にも光が」','「竜王が認めた」','「天の階段を登った」','「雷門を突破した」','「天女が微笑む」','「鏡に映る真の姿」','「天邪鬼すら退けた」','「運命の回廊を抜けた」','「因果の糸が解ける」','「時の砂が流れ落ちる」','「約束の祠に光が灯る…」',''];
+  cx.fillStyle='#e8dcc8';cx.font='12px sans-serif';
+  cx.fillText(msgs[level]||'',W/2,H*0.44);
+  if((level+1)%5===0&&level<29){
+    cx.fillStyle=cc[2];cx.font='bold 11px sans-serif';
+    cx.fillText('── 次章: '+LEVELS[level+1].ch+' ──',W/2,H*0.51);
+  }
+  const bw=150,bh=44,bx=(W-bw)/2,by=H*0.60;
+  cx.fillStyle='#7b3ff2';cx.beginPath();rr(cx,bx,by,bw,bh,22);cx.fill();
+  cx.font='bold 14px sans-serif';cx.fillStyle='#fff';cx.fillText('次の面へ',W/2,by+28);
+  menuBtns.next={x:bx,y:by,w:bw,h:bh};
+  const ry2=by+54;
+  cx.fillStyle='rgba(123,63,242,0.3)';cx.beginPath();rr(cx,(W-120)/2,ry2,120,32,16);cx.fill();
+  cx.font='11px sans-serif';cx.fillStyle='rgba(255,255,255,0.5)';
+  cx.fillText('もう一度挑戦',W/2,ry2+21);
+  menuBtns.retry={x:(W-120)/2,y:ry2,w:120,h:32};
+}
+
+function renderAllClear(){
+  menuBtns={};cx.fillStyle='rgba(10,6,16,0.93)';cx.fillRect(0,0,W,H);
+  cx.textAlign='center';cx.textBaseline='alphabetic';
+  // Sakura particles
+  for(let i=0;i<3;i++){
+    const sx=W*0.2+Math.random()*W*0.6,sy=Math.random()*H;
+    cx.globalAlpha=0.15+Math.random()*0.2;cx.font='16px serif';
+    cx.fillText('🌸',sx+Math.sin(pulsePhase+i)*20,sy);
+  }
+  cx.globalAlpha=1;
+  cx.font='44px serif';cx.fillText('🌸💪🌸',W/2,H*0.08);
+  cx.font='bold 22px sans-serif';cx.fillStyle='#d4a437';
+  cx.fillText('千年の約束、果たされた',W/2,H*0.17);
+  cx.font='12px sans-serif';cx.fillStyle='#e8dcc8';
+  const lines=[
+    '三十の祠に全ての魂が灯り、',
+    '金太郎の身体に若き力が完全に蘇った。',
+    '',
+    '「…もう、一人で消えたりしないでくれ」',
+    '金太郎は黒闇天の手を取り、静かに言った。',
+    '',
+    '「…馬鹿め。千年待ったのだ、',
+    '　もう離してやるものか」',
+    '',
+    '黒闇天は涙を浮かべて微笑んだ。',
+    '二人の影は桜の下で一つに重なり、',
+    '千年の孤独は、温かな絆に変わった。',
+  ];
+  lines.forEach((l,i)=>cx.fillText(l,W/2,H*0.24+i*17));
+  cx.fillStyle='#d4a437';cx.font='bold 13px sans-serif';
+  const endY=H*0.24+lines.length*17+10;
+  cx.fillText('そして二人は末永く幸せに暮らした ──',W/2,endY);
+  cx.fillStyle='#9a8b7a';cx.font='10px sans-serif';
+  const total=bestMoves.reduce((a,b)=>a+(b||0),0);
+  cx.fillText('総手数: '+total,W/2,endY+22);
+  cx.font='36px serif';cx.fillText('🌸🌸🌸',W/2,endY+55);
+  const bw=140,bh=40,bx=(W-bw)/2,by=Math.min(H*0.92,endY+80);
+  cx.fillStyle='#7b3ff2';cx.beginPath();rr(cx,bx,by,bw,bh,20);cx.fill();
+  cx.font='bold 14px sans-serif';cx.fillStyle='#fff';cx.fillText('最初から',W/2,by+26);
+  menuBtns.restart={x:bx,y:by,w:bw,h:bh};
+}
+
+function rr(ctx,x,y,w,h,r){ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+
+let lt=0;
+function loop(ts){const dt=Math.min((ts-lt)/1000,0.05);lt=ts;update(dt);render();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
